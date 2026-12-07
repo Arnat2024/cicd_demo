@@ -1,0 +1,157 @@
+name: CI/CD Demo
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: Test (Node + Postgres + Redis)
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: demo
+          POSTGRES_PASSWORD: demo
+          POSTGRES_DB: demo
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U demo -d demo"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 5
+      redis:
+        image: redis:7-alpine
+        ports: ["6379:6379"]
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 5
+    env:
+      DATABASE_URL: postgres://demo:demo@localhost:5432/demo
+      REDIS_URL: redis://localhost:6379
+    defaults:
+      run:
+        working-directory: app
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+          cache-dependency-path: app/package-lock.json
+
+      - run: npm ci
+
+      - name: Syntax check
+        run: node --check index.js
+
+      - name: Start app and test API
+        run: |
+          node index.js &
+          for i in $(seq 1 20); do
+            curl -fs localhost:8000/api/cache-test && break
+            sleep 1
+          done
+          curl -fs localhost:8000/api/stats | tee out.json
+          grep -q '"status":"OK"' out.json
+
+  compose-smoke:
+    name: Smoke test (nginx + 3 replicas)
+    needs: test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Create .env
+        run: |
+          cat > .env <<EOF
+          POSTGRES_USER=demo
+          POSTGRES_PASSWORD=demo
+          POSTGRES_DB=demo
+          DATABASE_URL=postgres://demo:demo@db:5432/demo
+          REDIS_URL=redis://redis:6379
+          EOF
+
+      - name: Generate self-signed certificate
+        run: |
+          mkdir -p nginx/ssl
+          openssl req -x509 -nodes -newkey rsa:2048 -days 1 \
+            -keyout nginx/ssl/nginx-selfsigned.key \
+            -out nginx/ssl/nginx-selfsigned.crt \
+            -subj "/CN=example.com"
+
+      - name: Start stack
+        run: docker compose up -d --build --wait
+
+      - name: HTTP redirects to HTTPS
+        run: |
+          code=$(curl -s -o /dev/null -w '%{http_code}' http://localhost/)
+          test "$code" = "301"
+
+      - name: API through nginx
+        run: |
+          for i in 1 2 3 4 5 6; do
+            curl -fsk https://localhost/api/stats
+            echo
+          done
+
+      - name: Nginx cache works
+        run: |
+          curl -sk -D - -o /dev/null https://localhost/api/cache-test | grep -i x-proxy-cache
+          curl -sk -D - -o /dev/null https://localhost/api/cache-test | grep -i 'x-proxy-cache: HIT'
+
+      - name: Failover to backup (app3)
+        run: |
+          docker compose stop app1 app2
+          sleep 3
+          curl -fsk https://localhost/api/stats
+
+      - name: Show logs on failure
+        if: failure()
+        run: docker compose logs
+
+      - name: Cleanup
+        if: always()
+        run: docker compose down -v
+
+  build-push:
+    name: Build and push image
+    needs: compose-smoke
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - uses: docker/build-push-action@v6
+        with:
+          context: app
+          push: true
+          tags: |
+            ghcr.io/arnat2024/cicd_demo:${{ github.sha }}
+            ghcr.io/arnat2024/cicd_demo:latest
+
+  deploy:
+    name: Deploy to production
+    needs: build-push
+    runs-on: ubuntu-latest
+    environment: production
+    steps:
+      - run: echo "Deploying ghcr.io/arnat2024/cicd_demo:${{ github.sha }}"
