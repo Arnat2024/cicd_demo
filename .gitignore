@@ -1,0 +1,66 @@
+# --- Node.js ---
+node_modules/
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+lerna-debug.log*
+.npm
+.yarn/cache
+.yarn/unplugged
+.yarn/build-state.yml
+.yarn/install-state.gz
+.pnp.*
+
+# --- Збірки та кеш (Frontend / TypeScript / Next.js) ---
+dist/
+build/
+out/
+.next/
+.nuxt/
+.cache/
+.tsbuildinfo
+coverage/
+.nyc_output/
+
+# --- Змінні середовища та секрети ---
+.env
+.env.local
+.env.development.local
+.env.test.local
+.env.production.local
+.env.*.local
+
+# --- Nginx та SSL-сертифікати ---
+# Варіант 1: ігнорувати лише приватні ключі та сертифікати (рекомендовано, якщо в папці є конфіги)
+nginx/ssl/*.key
+nginx/ssl/*.pem
+nginx/ssl/*.crt
+nginx/ssl/*.csr
+*.key
+*.pem
+
+# Варіант 2: якщо потрібно повністю ігнорувати папку зі згенерованими сертифікатами, розкоментуйте рядок нижче:
+# nginx/ssl/
+
+# Логи Nginx (якщо монтуються як volume у проєкт)
+nginx/logs/
+*.log
+
+# --- Docker ---
+.docker/
+docker-compose.override.yml
+
+# --- Операційні системи ---
+.DS_Store
+.DS_Store?
+._*
+Thumbs.db
+desktop.ini
+
+# --- Редактори та IDE ---
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
