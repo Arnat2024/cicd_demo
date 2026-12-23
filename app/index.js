@@ -55,7 +55,7 @@ app.get('/api/stats', async (req, res) => {
         const dbRecords = await logVisitToDb();
 
         res.json({
-            status: 'OK',
+            status: 'FAIL',
             served_by_container: os.hostname(),
             redis_cache_hits: redisHits,
             postgres_persistent_records: dbRecords,
